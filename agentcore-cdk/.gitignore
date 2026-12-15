@@ -8,3 +8,6 @@ __pycache__
 # CDK asset staging directory
 .cdk.staging
 cdk.out
+
+# Agent CodeZip package and Lambda layer (scripts/build_agent_zip.sh)
+build/

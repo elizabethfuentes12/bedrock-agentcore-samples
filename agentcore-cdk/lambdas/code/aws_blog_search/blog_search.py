@@ -58,7 +58,7 @@ def aws_blog_search(query: str, include_blog: list = [], page: int = 1) -> dict:
     try:
         final_url = f"{base_url}?q=({q})&{paging}&{options}&{return_type}"
         # print(final_url)
-        response = requests.get(final_url)
+        response = requests.get(final_url, timeout=10)
         response.raise_for_status()
         response_json = response.json()
         hits = response_json.get("hits", {}).get("hit", [])

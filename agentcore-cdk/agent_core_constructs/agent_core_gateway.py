@@ -1,9 +1,16 @@
-from aws_cdk import (
-    aws_iam as iam,
-    Stack,
-    aws_bedrockagentcore as bedrockagentcore,
-)
+from aws_cdk import aws_bedrockagentcore as bedrockagentcore
 from constructs import Construct
+
+
+def to_schema(schema):
+    """Convert a JSON Schema dict into the CDK SchemaDefinition."""
+    return bedrockagentcore.SchemaDefinition(
+        type=bedrockagentcore.SchemaDefinitionType.of(schema["type"]),
+        description=schema.get("description"),
+        properties={k: to_schema(v) for k, v in schema["properties"].items()} if "properties" in schema else None,
+        items=to_schema(schema["items"]) if "items" in schema else None,
+        required=schema.get("required"),
+    )
 
 
 class AgentCoreGateway(Construct):
@@ -13,86 +20,28 @@ class AgentCoreGateway(Construct):
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        self.create_gateway(name, description)
-
-    def create_gateway(self, name, description=""):
-        self.create_role()
-
-        self.gateway = bedrockagentcore.CfnGateway(
+        self.gateway = bedrockagentcore.Gateway(
             self,
             "Gateway",
-            authorizer_type="AWS_IAM",
-            name=name,
-            protocol_type="MCP",
-            role_arn=self.role.role_arn,
+            gateway_name=name,
             description=description,
+            authorizer_configuration=bedrockagentcore.GatewayAuthorizer.using_aws_iam(),
         )
-        
 
-        self.gateway.node.add_dependency(self.role)
-
-    def add_lambda_target(self, target_name, description, input_schema, lambda_arn):
-
-
-        payload = {
-            "name": target_name,
-            "description": description,
-            "inputSchema": input_schema,
-        }
-
-        target = bedrockagentcore.CfnGatewayTarget(
-            self,
+    def add_lambda_target(self, target_name, description, input_schema, lambda_function):
+        # The L2 target grants the gateway role lambda:InvokeFunction on this function only.
+        return self.gateway.add_lambda_target(
             f"Target-{target_name}",
-            name=target_name.replace("_","-") + "-target",
-            gateway_identifier=self.gateway.attr_gateway_identifier,
-            credential_provider_configurations=[
-                bedrockagentcore.CfnGatewayTarget.CredentialProviderConfigurationProperty(
-                    credential_provider_type="GATEWAY_IAM_ROLE"
-                )
-            ],
-            target_configuration=bedrockagentcore.CfnGatewayTarget.TargetConfigurationProperty(
-                mcp=bedrockagentcore.CfnGatewayTarget.McpTargetConfigurationProperty(
-                    lambda_=bedrockagentcore.CfnGatewayTarget.McpLambdaTargetConfigurationProperty(
-                        lambda_arn=lambda_arn,
-                        tool_schema=bedrockagentcore.CfnGatewayTarget.ToolSchemaProperty(
-                            inline_payload=[payload]
-                        ),
-                    )
-                )
-            ),
+            gateway_target_name=target_name.replace("_", "-") + "-target",
             description=description[:200],
-        )
-        target.node.add_dependency(self.gateway)
-        return target
-
-    def create_role(self):
-        stk = Stack.of(self)
-        region = stk.region
-        account_id = stk.account
-
-        self.role = iam.Role(
-            self,
-            "BedrockGatewayRole",
-            assumed_by=iam.ServicePrincipal(
-                service="bedrock-agentcore.amazonaws.com",
-                conditions={
-                    "StringEquals": {"aws:SourceAccount": account_id},
-                    "ArnLike": {
-                        "aws:SourceArn": f"arn:aws:bedrock-agentcore:{region}:{account_id}:*"
-                    },
-                },
-            ),  # type: ignore
-        )
-        self.role.add_to_policy(
-            iam.PolicyStatement(
-                actions=[
-                    "bedrock-agentcore:*",
-                    "bedrock:*",
-                    "agent-credential-provider:*",
-                    "iam:PassRole",
-                    "secretsmanager:GetSecretValue",
-                    "lambda:InvokeFunction",
-                ],
-                resources=["*"],
-            )
+            lambda_function=lambda_function,
+            tool_schema=bedrockagentcore.ToolSchema.from_inline(
+                [
+                    bedrockagentcore.ToolDefinition(
+                        name=target_name,
+                        description=description,
+                        input_schema=to_schema(input_schema),
+                    )
+                ]
+            ),
         )
