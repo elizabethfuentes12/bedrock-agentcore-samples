@@ -35,7 +35,7 @@ pip install bedrock-agentcore-starter-toolkit==0.3.15 uv==0.13.15
 - `mcp-proxy-for-aws`: MCP client that signs requests to the gateway with AWS SigV4
 - `boto3`: AWS SDK for Python
 
-The deploy tool, `bedrock-agentcore-starter-toolkit`, is installed separately. It is deprecated in favor of the [AgentCore CLI](https://github.com/aws/agentcore-cli) (`@aws/agentcore`), which installs the same `agentcore` command, so keep only one of them installed.
+The deploy tool, `bedrock-agentcore-starter-toolkit`, is installed separately. It is deprecated in favor of the [AgentCore CLI](https://github.com/aws/agentcore-cli) (`@aws/agentcore`), which installs the same `agentcore` command. Inside this venv the toolkit's `agentcore` takes precedence over the AgentCore CLI. Run `deactivate` before you go back to labs 01–02.
 
 ## Project Files
 

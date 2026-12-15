@@ -92,6 +92,16 @@ Resources:
                 Condition:
                   StringEquals:
                     'bedrock:InferenceProfileArn': !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${ModelId}'
+              # Lets Bedrock auto-subscribe to the Marketplace-served model on the first invoke
+              - Sid: MarketplaceSubscribeOnFirstCall
+                Effect: Allow
+                Action:
+                  - aws-marketplace:Subscribe
+                  - aws-marketplace:ViewSubscriptions
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    'aws:CalledViaLast': bedrock.amazonaws.com
               - Sid: InvokeGateway
                 Effect: Allow
                 Action:
@@ -140,6 +150,9 @@ Resources:
                   - s3:GetObject
                 Resource:
                   - 'arn:aws:s3:::agentcore-gateway-*/*'
+                Condition:
+                  StringEquals:
+                    's3:ResourceAccount': !Ref AWS::AccountId
               # Outbound API key for the NASA OpenAPI target
               - Sid: GetWorkloadAccessToken
                 Effect: Allow
