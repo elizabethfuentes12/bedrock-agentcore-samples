@@ -26,6 +26,10 @@ class AgentCoreGateway(Construct):
             gateway_name=name,
             description=description,
             authorizer_configuration=bedrockagentcore.GatewayAuthorizer.using_aws_iam(),
+            # No search_type: the L2 default enables SEMANTIC search, which cannot be removed later.
+            protocol_configuration=bedrockagentcore.McpProtocolConfiguration(
+                supported_versions=[bedrockagentcore.MCPProtocolVersion.MCP_2025_03_26]
+            ),
         )
 
     def add_lambda_target(self, target_name, description, input_schema, lambda_function):

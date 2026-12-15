@@ -30,7 +30,7 @@ class AgentCoreRuntime(Construct):
     def grant_model(self, model_id):
         # Global inference profile: the model ARNs are only usable through this profile.
         stk = Stack.of(self)
-        profile_arn = f"arn:aws:bedrock:{stk.region}:{stk.account}:inference-profile/{model_id}"
+        profile_arn = f"arn:{stk.partition}:bedrock:{stk.region}:{stk.account}:inference-profile/{model_id}"
         foundation_model = model_id.split(".", 1)[1]
         actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         self.runtime.add_to_role_policy(iam.PolicyStatement(actions=actions, resources=[profile_arn]))
@@ -38,8 +38,8 @@ class AgentCoreRuntime(Construct):
             iam.PolicyStatement(
                 actions=actions,
                 resources=[
-                    f"arn:aws:bedrock:{stk.region}::foundation-model/{foundation_model}",
-                    f"arn:aws:bedrock:::foundation-model/{foundation_model}",
+                    f"arn:{stk.partition}:bedrock:{stk.region}::foundation-model/{foundation_model}",
+                    f"arn:{stk.partition}:bedrock:::foundation-model/{foundation_model}",
                 ],
                 conditions={"StringEquals": {"bedrock:InferenceProfileArn": profile_arn}},
             )

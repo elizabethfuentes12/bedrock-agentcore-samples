@@ -40,6 +40,8 @@ def test_runtime_uses_code_zip_not_container(template):
 def test_gateway_uses_iam_auth(template):
     template.has_resource_properties("AWS::BedrockAgentCore::Gateway", {"AuthorizerType": "AWS_IAM"})
     template.resource_count_is("AWS::BedrockAgentCore::GatewayTarget", 2)
+    gateway = next(iter(template.find_resources("AWS::BedrockAgentCore::Gateway").values()))
+    assert gateway["Properties"]["ProtocolConfiguration"] == {"Mcp": {"SupportedVersions": ["2025-03-26"]}}
 
 
 def test_no_wildcard_actions(template):

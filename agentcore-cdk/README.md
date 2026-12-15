@@ -183,6 +183,8 @@ The tests synthesize the stack without AWS credentials and check that the runtim
 cdk destroy
 ```
 
+The Lambda log groups (`/aws/lambda/*`) are kept after `cdk destroy`. Delete them in the CloudWatch console if you don't need them.
+
 ## Customization Guide
 
 ### Adding New Tools
