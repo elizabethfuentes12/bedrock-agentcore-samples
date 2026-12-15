@@ -15,29 +15,33 @@ Based on the [AWS Labs AgentCore Gateway Sample](https://github.com/awslabs/amaz
 ## Prerequisites
 
 To execute this tutorial you will need:
-- Python 3.10+
-- AWS credentials configured
-- Amazon Bedrock AgentCore SDK
-- Strands Agents framework
+- Python 3.12+
+- AWS credentials configured (for example `aws configure sso` or `aws login`)
+- Access to Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`) in Amazon Bedrock
+- The lab runs in `us-west-2`, the Region `setup_gateway.py` deploys to
 
 ### Install Dependencies
 
 ```bash
+export AWS_DEFAULT_REGION=us-west-2
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+pip install bedrock-agentcore-starter-toolkit==0.3.15 uv==0.13.15
 ```
 
-Required packages:
+`requirements.txt` holds what the agent needs at runtime (the deploy step packages it):
 - `strands-agents`: AI agent framework
 - `bedrock-agentcore`: Amazon Bedrock AgentCore SDK
-- `mcp`: Model Context Protocol client
+- `mcp-proxy-for-aws`: MCP client that signs requests to the gateway with AWS SigV4
 - `boto3`: AWS SDK for Python
+
+The deploy tool, `bedrock-agentcore-starter-toolkit`, is installed separately. It is deprecated in favor of the [AgentCore CLI](https://github.com/aws/agentcore-cli) (`@aws/agentcore`), which installs the same `agentcore` command, so keep only one of them installed.
 
 ## Project Files
 
 - [`customer_support_app.py`](customer_support_app.py): Main Strands agent application
-- [`lambda_function.py`](lambda_function.py): Customer support Lambda function
+- [`index.py`](index.py): Customer support Lambda function
 - [`setup_gateway.py`](setup_gateway.py): Infrastructure deployment and gateway setup (creates both Lambda and NASA targets)
-- [`streamable_http_sigv4.py`](streamable_http_sigv4.py): AWS SigV4 authentication module for MCP
 - [`cloudformation/customer_support_lambda.yaml`](cloudformation/customer_support_lambda.yaml): AWS infrastructure template
 - [`openapi-specs/nasa_mars_insights_openapi.json`](openapi-specs/nasa_mars_insights_openapi.json): NASA API specification for Mars weather data
 - [`requirements.txt`](requirements.txt): Project dependencies
@@ -57,8 +61,10 @@ This script will:
 4. Create Lambda target for customer support operations
 5. Create NASA API target for Mars weather data (uses existing credentials or prompts for API key)
 6. Output the required configuration values:
-   - **🔐 Execution Role ARN**: Required for `bedrock-agentcore configure`
-   - **Gateway URL**: Required as `GATEWAY_URL` environment variable for `bedrock-agentcore launch`
+   - **🔐 Execution Role ARN**: Required for `agentcore configure`
+   - **Gateway URL**: Required as `GATEWAY_URL` environment variable for `agentcore launch`
+
+The stack's roles are least privilege. The runtime role can only call Claude Haiku 5.5 and this gateway. The gateway role can only invoke the customer support Lambda, read the OpenAPI spec and fetch the NASA API key. If you change the model in `customer_support_app.py`, change the `ModelId` parameter of the template too.
 
 ### Step 2: Test Locally (Optional)
 ```bash
@@ -67,16 +73,18 @@ python customer_support_app.py
 ```
 
 ### Step 3: Deploy Agent to AgentCore Runtime
-```bash
-agentcore configure -e customer_support_app.py
-```
-Remember **🔐 Execution Role ARN** from `setup_gateway.py`
+The agent deploys as a code zip (`direct_code_deploy`), so you need no Docker and no ECR repository. Use the **🔐 Execution Role ARN** from `setup_gateway.py`:
 
 ```bash
+agentcore configure -e customer_support_app.py \
+  --deployment-type direct_code_deploy --runtime PYTHON_3_13 \
+  --execution-role <execution-role-arn-from-setup> \
+  --region us-west-2 --disable-memory --non-interactive
+
 agentcore launch --env GATEWAY_URL=<gateway-url-from-setup>
 
 # Example gateway URL:
-# https://customer-support-gateway-f0yecqihp7.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp
+# https://customer-support-gateway-f0yecqihp7.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp
 
 agentcore invoke '{"prompt": "Check warranty for serial MNO33333333, email: eli@amazon.com"}'
 agentcore invoke '{"prompt": "Get customer profile for CUST001"}'
@@ -165,16 +173,16 @@ def extract_region_from_url(url: str) -> str:
 ```
 
 #### SigV4 Authentication Implementation
+The gateway uses the `AWS_IAM` authorizer, so every MCP request must be signed with SigV4. [`mcp-proxy-for-aws`](https://github.com/aws/mcp-proxy-for-aws) does the signing with the credentials of the runtime execution role:
+
 ```python
+from mcp_proxy_for_aws.client import aws_iam_streamablehttp_client
+
 def create_mcp_transport(gateway_url, region):
-    session = boto3.Session()
-    credentials = session.get_credentials()
-    
-    return streamablehttp_client_with_sigv4(
-        url=gateway_url,
-        credentials=credentials,
-        service="bedrock-agentcore",
-        region=region,
+    return aws_iam_streamablehttp_client(
+        endpoint=gateway_url,
+        aws_service="bedrock-agentcore",
+        aws_region=region,
     )
 ```
 
@@ -200,8 +208,7 @@ def get_tools(mcp_client):
 ```python
 # Bedrock model configuration
 model = BedrockModel(
-    model_id="us.anthropic.claude-3-7-sonnet-20250219-v1:0",
-    temperature=0.7,
+    model_id="global.anthropic.claude-haiku-5-5",
 )
 
 # MCP client setup with SigV4 authentication
@@ -223,7 +230,7 @@ agent = Agent(
 def customer_support_agent(payload):
     user_input = payload.get("prompt")
     response = agent(user_input)
-    return response.message["content"][0]["text"]
+    return str(response)
 ```
 
 ### Gateway Setup (`setup_gateway.py`)
@@ -313,6 +320,6 @@ This implementation is based on the following AWS resources:
 - [AWS Labs AgentCore Gateway Sample Notebook](https://github.com/awslabs/amazon-bedrock-agentcore-samples/blob/main/01-tutorials/02-AgentCore-gateway/04-integration/01-runtime-gateway/04-runtime-gateway.ipynb)
 - [Model Context Protocol Specification](https://modelcontextprotocol.io/docs/getting-started/intro)
 - [Strands Agents Documentation](https://strandsagents.com/latest/)
-- [AWS Labs MCP SigV4 Authentication](https://github.com/awslabs/run-model-context-protocol-servers-with-aws-lambda/tree/main)
+- [MCP Proxy for AWS (SigV4 MCP client)](https://github.com/aws/mcp-proxy-for-aws)
 
 The implementation focuses specifically on the customer services use case, extracting and adapting the Lambda function integration patterns from the original notebook example while adding comprehensive deployment automation and code explanations. The critical code components are derived from the AWS Labs tutorial and enhanced for production deployment scenarios.
