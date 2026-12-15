@@ -235,7 +235,7 @@ This script will test:
 **Key Points for Memory Testing:**
 - **Agent ARN**: Get this from `agentcore status` output
 - **Session IDs**: Must be 33+ characters for proper session management
-- **Actor IDs**: `actorId` in the payload enables user-specific memory isolation
+- **Actor IDs**: `actorId` in the payload selects whose memory is used (caller-supplied, not isolation; see the note above)
 - **Wait Time**: Allow time between sessions for long-term memory extraction
 
 ## Step 9: Clean Up

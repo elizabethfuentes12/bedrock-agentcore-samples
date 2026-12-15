@@ -6,14 +6,13 @@ from typing import Dict, Any, Optional
 
 # Converse accepts inline video bytes up to 25 MB (base64-encoded); larger videos need an S3 location.
 MAX_VIDEO_BYTES = 18 * 1024 * 1024
+VIDEO_MODEL_ID = "global.amazon.nova-2-lite-v1:0"
 VIDEO_FORMATS = {".mp4": "mp4", ".mov": "mov", ".mkv": "mkv", ".webm": "webm"}
 
 @tool
 def video_reader(
     video_path: str, 
     text_prompt: str = "Describe what you see in this video",
-    model_id: str = "global.amazon.nova-2-lite-v1:0",
-    region: Optional[str] = None,
     system_prompt: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -25,8 +24,6 @@ def video_reader(
     Args:
         video_path: Absolute path to a local video file (mp4, mov, mkv or webm, up to 18 MB)
         text_prompt: Question or instruction for analyzing the video
-        model_id: Bedrock model ID to use for analysis
-        region: AWS region for Bedrock client (defaults to AWS_REGION)
         system_prompt: Custom system prompt for analysis
 
     Returns:
@@ -44,9 +41,9 @@ def video_reader(
         with open(video_path, "rb") as video_file:
             video_bytes = video_file.read()
 
-        bedrock_client = boto3.client("bedrock-runtime", region_name=region or os.getenv("AWS_REGION"))
+        bedrock_client = boto3.client("bedrock-runtime", region_name=os.getenv("AWS_REGION"))
         response = bedrock_client.converse(
-            modelId=model_id,
+            modelId=VIDEO_MODEL_ID,
             messages=[{
                 "role": "user",
                 "content": [
@@ -64,7 +61,7 @@ def video_reader(
 
 ---
 **Technical Details:**
-- Model Used: {model_id}
+- Model Used: {VIDEO_MODEL_ID}
 - Video Path: {video_path}
 """
         return {"status": "success", "content": [{"text": detailed_response}]}

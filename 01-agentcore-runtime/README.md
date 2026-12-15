@@ -106,7 +106,7 @@ agentcore --help
 
 ## Step 3: Create Your Agent
 
-The agent is in [my_agent.py](my_agent.py). The calculator is a plain Strands `@tool` that evaluates the math expression safely (no `eval`):
+The agent is in [my_agent.py](my_agent.py). The calculator is a plain Strands `@tool` that evaluates the math expression safely (no `eval`). This is an excerpt; see the file for the imports, `_evaluate` and `create_agent`:
 
 ```python
 from bedrock_agentcore import BedrockAgentCoreApp
