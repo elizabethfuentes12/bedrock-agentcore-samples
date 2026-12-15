@@ -31,12 +31,11 @@ def test_short_memory(agent_arn, region=None):
         print(f"Session: {session_id}")
         prompt = "My name is Alice and I like chocolate ice cream"
         print("😊 Prompt 1: ",prompt)
-        payload1 = json.dumps({"prompt": prompt}).encode()
+        payload1 = json.dumps({"prompt": prompt, "actorId": user_id}).encode()
         
         response1 = client.invoke_agent_runtime(
             agentRuntimeArn=agent_arn,
             runtimeSessionId=session_id,
-            runtimeUserId = user_id,
             payload=payload1,
             qualifier="DEFAULT"
         )
@@ -55,12 +54,11 @@ def test_short_memory(agent_arn, region=None):
         print(f"Session: {session_id}")
         prompt = "What is my name and what do I like?"
         print("😊 Prompt 2: ",prompt)
-        payload2 = json.dumps({"prompt": prompt}).encode()
+        payload2 = json.dumps({"prompt": prompt, "actorId": user_id}).encode()
 
         response2 = client.invoke_agent_runtime(
             agentRuntimeArn=agent_arn,
             runtimeSessionId=session_id,  # Same session
-            runtimeUserId = user_id,
             payload=payload2,
             qualifier="DEFAULT"
         )

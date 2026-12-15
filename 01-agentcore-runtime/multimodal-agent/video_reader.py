@@ -1,161 +1,73 @@
 from strands import tool
 import boto3
 import os
-import base64
-import cv2
-import tempfile
 from botocore.exceptions import ClientError
 from typing import Dict, Any, Optional
+
+# Converse accepts inline video bytes up to 25 MB (base64-encoded); larger videos need an S3 location.
+MAX_VIDEO_BYTES = 18 * 1024 * 1024
+VIDEO_FORMATS = {".mp4": "mp4", ".mov": "mov", ".mkv": "mkv", ".webm": "webm"}
 
 @tool
 def video_reader(
     video_path: str, 
     text_prompt: str = "Describe what you see in this video",
-    model_id: str = "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+    model_id: str = "global.amazon.nova-2-lite-v1:0",
     region: Optional[str] = None,
     system_prompt: Optional[str] = None,
-    agent = None
 ) -> Dict[str, Any]:
     """
-    Analyze video content by extracting frames and analyzing them locally.
-    
-    This tool processes videos by extracting key frames and analyzing them
-    using Claude models without requiring S3 upload.
-    
+    Analyze video content with Amazon Nova 2 Lite, which takes video natively through the Converse API.
+
+    The video is sent as inline bytes (no S3 upload). Nova analyzes the visual content only, not audio,
+    and cannot identify people.
+
     Args:
-        video_path: Path to local video file
+        video_path: Absolute path to a local video file (mp4, mov, mkv or webm, up to 18 MB)
         text_prompt: Question or instruction for analyzing the video
         model_id: Bedrock model ID to use for analysis
-        region: AWS region for Bedrock client
+        region: AWS region for Bedrock client (defaults to AWS_REGION)
         system_prompt: Custom system prompt for analysis
-        agent: The Strands agent instance (automatically provided by framework)
-        
+
     Returns:
         Dictionary with video analysis results
     """
+    video_format = VIDEO_FORMATS.get(os.path.splitext(video_path)[1].lower())
+    if not video_format:
+        return {"status": "error", "content": [{"text": "❌ Unsupported video format. Supported: mp4, mov, mkv, webm"}]}
+    if not os.path.exists(video_path):
+        return {"status": "error", "content": [{"text": f"❌ Video file not found: {video_path}"}]}
+    if os.path.getsize(video_path) > MAX_VIDEO_BYTES:
+        return {"status": "error", "content": [{"text": "❌ Video is larger than 18 MB. Compress it or use an S3 location."}]}
+
     try:
-        # Get parameters from agent if not provided
-        if not region and agent and hasattr(agent, 'model'):
-            if hasattr(agent.model, 'boto_session') and agent.model.boto_session:
-                region = agent.model.boto_session.region_name
-            elif hasattr(agent.model, 'region'):
-                region = agent.model.region
-            else:
-                region = "us-west-2"
-        elif not region:
-            region = "us-west-2"
-            
-        if not system_prompt and agent and hasattr(agent, 'system_prompt'):
-            system_prompt = agent.system_prompt
-        elif not system_prompt:
-            system_prompt = "Always answer in the same language you are asked."
-        
-        # Check if video file exists
-        if not os.path.exists(video_path):
-            return {
-                "status": "error",
-                "content": [{"text": f"❌ Video file not found: {video_path}"}]
-            }
-        
-        # Extract frames from video
-        frames = _extract_video_frames(video_path)
-        if not frames:
-            return {
-                "status": "error",
-                "content": [{"text": "❌ Failed to extract frames from video"}]
-            }
-        
-        # Initialize Bedrock client
-        session = boto3.Session(region_name=region)
-        bedrock_client = session.client('bedrock-runtime')
-        
-        # Analyze frames using Claude
-        analysis_results = []
-        for i, frame_data in enumerate(frames):
-            message = {
+        with open(video_path, "rb") as video_file:
+            video_bytes = video_file.read()
+
+        bedrock_client = boto3.client("bedrock-runtime", region_name=region or os.getenv("AWS_REGION"))
+        response = bedrock_client.converse(
+            modelId=model_id,
+            messages=[{
                 "role": "user",
                 "content": [
-                    {"text": f"Frame {i+1}: {text_prompt}"},
-                    {
-                        "image": {
-                            "format": "jpeg",
-                            "source": {"bytes": frame_data}
-                        }
-                    }
-                ]
-            }
-            
-            response = bedrock_client.converse(
-                modelId=model_id,
-                messages=[message],
-                system=[{"text": system_prompt}]
-            )
-            
-            frame_analysis = response['output']['message']['content'][0]['text']
-            analysis_results.append(f"**Frame {i+1}:** {frame_analysis}")
-        
-        # Combine all frame analyses
-        combined_analysis = "\n\n".join(analysis_results)
-        
+                    {"video": {"format": video_format, "source": {"bytes": video_bytes}}},
+                    {"text": text_prompt},
+                ],
+            }],
+            system=[{"text": system_prompt or "Always answer in the same language you are asked."}],
+        )
+        analysis = "".join(block.get("text", "") for block in response["output"]["message"]["content"])
+
         detailed_response = f"""🎥 Video Analysis Results:
 
-{combined_analysis}
+{analysis}
 
 ---
 **Technical Details:**
 - Model Used: {model_id}
-- Region: {region}
 - Video Path: {video_path}
-- Frames Analyzed: {len(frames)}
 """
-        
-        return {
-            "status": "success",
-            "content": [{"text": detailed_response}]
-        }
-        
-    except Exception as e:
-        return {
-            "status": "error",
-            "content": [{"text": f"❌ Error processing video: {str(e)}"}]
-        }
+        return {"status": "success", "content": [{"text": detailed_response}]}
 
-
-def _extract_video_frames(video_path: str, max_frames: int = 3) -> list:
-    """Extract key frames from video using OpenCV."""
-    try:
-        cap = cv2.VideoCapture(video_path)
-        if not cap.isOpened():
-            return []
-        
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        if total_frames == 0:
-            return []
-        
-        # Calculate frame indices to extract (beginning, middle, end)
-        frame_indices = []
-        if max_frames == 1:
-            frame_indices = [total_frames // 2]
-        elif max_frames == 2:
-            frame_indices = [0, total_frames - 1]
-        else:
-            step = total_frames // max_frames
-            frame_indices = [i * step for i in range(max_frames)]
-            if frame_indices[-1] >= total_frames:
-                frame_indices[-1] = total_frames - 1
-        
-        frames = []
-        for frame_idx in frame_indices:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
-            ret, frame = cap.read()
-            if ret:
-                # Convert frame to JPEG bytes
-                _, buffer = cv2.imencode('.jpg', frame)
-                frames.append(buffer.tobytes())
-        
-        cap.release()
-        return frames
-        
-    except Exception as e:
-        print(f"Frame extraction error: {e}")
-        return []
+    except ClientError as e:
+        return {"status": "error", "content": [{"text": f"❌ AWS Error: {e.response['Error']['Message']}"}]}

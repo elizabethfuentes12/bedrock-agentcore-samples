@@ -32,12 +32,11 @@ def test_long_memory(agent_arn, region=None):
         prompt1 = "My name is Sarah and I'm a software engineer. I prefer Python over JavaScript."
         print(f"😊 Prompt 1: {prompt1}")
         
-        payload1 = json.dumps({"prompt": prompt1}).encode()
+        payload1 = json.dumps({"prompt": prompt1, "actorId": user_1}).encode()
         
         response1 = client.invoke_agent_runtime(
             agentRuntimeArn=agent_arn,
             runtimeSessionId=session_1,
-            runtimeUserId = user_1,
             payload=payload1,
             qualifier="DEFAULT"
         )
@@ -49,8 +48,11 @@ def test_long_memory(agent_arn, region=None):
         result1 = json.loads(''.join(content1))
         print(f"🤖 Agent: {result1.get('response', 'No response')}")
         print()
-    
-        
+
+        # Long-term memory is extracted asynchronously after the events are stored
+        print("Waiting 60 seconds for long-term memory extraction...")
+        time.sleep(60)
+
         # Session 2: Test memory recall
         print(f"User: {user_1}")
         print(f"Session 2: {session_2}")
@@ -58,11 +60,10 @@ def test_long_memory(agent_arn, region=None):
         prompt2 = "What do you remember about me? What's my name and what do I prefer?"
         print(f"😊 Prompt 2: {prompt2}")
         
-        payload2 = json.dumps({"prompt": prompt2}).encode()        
+        payload2 = json.dumps({"prompt": prompt2, "actorId": user_1}).encode()
         response2 = client.invoke_agent_runtime(
             agentRuntimeArn=agent_arn,
             runtimeSessionId=session_2,  # Different session
-            runtimeUserId = user_1,
             payload=payload2,
             qualifier="DEFAULT"
         )
