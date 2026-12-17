@@ -3,7 +3,7 @@
 <div align="center">
   
   [![License](https://img.shields.io/badge/License-MIT--0-blue.svg?style=for-the-badge)](LICENSE)
-  [![Python](https://img.shields.io/badge/Python-3.8+-green.svg?style=for-the-badge&logo=python)](https://python.org)
+  [![Python](https://img.shields.io/badge/Python-3.12+-green.svg?style=for-the-badge&logo=python)](https://python.org)
   [![AWS](https://img.shields.io/badge/AWS-Bedrock-orange.svg?style=for-the-badge&logo=amazon-aws)](https://aws.amazon.com/bedrock/)
   
   
@@ -26,7 +26,7 @@ Amazon Bedrock AgentCore enables developers to accelerate AI agents into product
 
 | Service | Purpose | Key Features |
 |---------|---------|--------------|
-| **AgentCore Runtime** | Serverless execution | Auto-scaling, session management, container orchestration |
+| **AgentCore Runtime** | Serverless execution | Auto-scaling, session management, direct code (zip) or container deployment |
 | **AgentCore Identity** | Credential management | API keys, OAuth tokens, secure vault |
 | **AgentCore Memory** | State persistence | Short-term memory, long-term storage |
 | **AgentCore Gateway** | API management and tool discovery | Tool discovery, service integration |
@@ -63,17 +63,25 @@ Each lab includes:
 - **Code explanations**: Detailed implementation walkthrough
 - **Cleanup instructions**: Resource removal
 
-### Optional: Generic Deployment Script
+### Deploy with the AgentCore CLI
 
-For convenience, a generic deployment script is available at the root level:
+Labs 01 and 02 deploy with the [AgentCore CLI](https://github.com/aws/agentcore-cli) (`@aws/agentcore`, [generally available since version 1.0](https://aws.amazon.com/about-aws/whats-new/2026/10/amazon-bedrock-agentcore-cli-version-1-0-available/)). It packages your Python agent as a zip (direct code deploy), so you don't need Docker or a container registry:
 
 ```bash
-# Deploy with auto-created execution role
-python deploy.py 01-agentcore-runtime
+# If you used the older starter toolkit, remove it first: both install an `agentcore` command
+pip uninstall -y bedrock-agentcore-starter-toolkit
+npm install -g @aws/agentcore@1.7.0
 
-# Deploy with existing execution role
-python deploy.py 01-agentcore-runtime YOUR-AGENT-ROLE
+cd 01-agentcore-runtime
+agentcore create --name CalculatorLab --skip-git
+cd CalculatorLab
+agentcore add runtime --name CalculatorAgent --language python
+cp ../my_agent.py ../pyproject.toml app/CalculatorAgent/
+agentcore deploy
+agentcore invoke --runtime CalculatorAgent --payload '{"prompt": "What is 25 * 4?"}'
 ```
+
+Each lab README has the full steps (lab 03 keeps its own deployment steps), including cleanup (`agentcore remove all --yes` then `agentcore deploy --yes`). The `deploy.py` script and the `bedrock-agentcore-starter-toolkit` it used are gone: the toolkit is deprecated in favor of the AgentCore CLI.
 
 
 ## Key Benefits of AgentCore
@@ -92,8 +100,9 @@ python deploy.py 01-agentcore-runtime YOUR-AGENT-ROLE
 
 Before starting any lab, ensure you have:
 - AWS Account with appropriate permissions
-- Python 3.10+ installed
-- AWS CLI configured
+- Python 3.12+ installed
+- Node.js 20.12+ and [uv](https://docs.astral.sh/uv/) for the AgentCore CLI (labs 01 and 02)
+- AWS CLI configured with temporary credentials ([IAM Identity Center](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html))
 - Basic understanding of AI agents and AWS services
 
 ## Resources
@@ -103,7 +112,8 @@ Before starting any lab, ensure you have:
 - [AgentCore Runtime How It Works](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-how-it-works.html)
 - [AgentCore Memory Guide](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory.html)
 - [AgentCore Gateway Documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway.html)
-- [Programmatic Agent Invocation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-toolkit.html#invoke-programmatically)
+- [Get started with the AgentCore CLI](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-get-started-cli.html)
+- [Invoke an AgentCore Runtime agent](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-invoke-agent.html)
 
 ### Code Examples
 - [AWS Labs AgentCore Samples](https://github.com/awslabs/amazon-bedrock-agentcore-samples/)

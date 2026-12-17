@@ -6,18 +6,19 @@ import sys
 import os
 
 def test_multimodal_agent(agent_arn, file_path):
-    client = boto3.client('bedrock-agentcore', region_name="us-west-2")
+    client = boto3.client('bedrock-agentcore', region_name=agent_arn.split(':')[3])
     session_id = str(uuid.uuid4())
     
-    # Detect file type and create appropriate prompt
-    file_ext = file_path.split('.')[-1].lower()
+    # The agent reads the file from its own data-sample folder, so send only the file name
+    file_name = os.path.basename(file_path)
+    file_ext = file_name.split('.')[-1].lower()
     
     if file_ext in ['jpg', 'jpeg', 'png', 'gif', 'webp']:
-        prompt = f"Analyze the image {file_path} in detail and describe everything you observe"
-    elif file_ext in ['mp4', 'mov', 'avi', 'mkv', 'webm']:
-        prompt = f"Analyze the video {file_path} and describe in detail the actions and scenes you observe"
+        prompt = f"Analyze the image {file_name} in detail and describe everything you observe"
+    elif file_ext in ['mp4', 'mov', 'mkv', 'webm']:
+        prompt = f"Analyze the video {file_name} and describe in detail the actions and scenes you observe"
     elif file_ext == 'pdf':
-        prompt = f"Summarize the content of the document {file_path}"
+        prompt = f"Summarize the content of the document {file_name}"
     else:
         print(f"Unsupported file type: {file_ext}")
         return

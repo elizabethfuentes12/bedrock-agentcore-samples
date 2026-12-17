@@ -28,9 +28,11 @@ Automatically extracts and stores key insights from conversations across multipl
 
 ## Prerequisites
 
-- [AWS Account](https://aws.amazon.com/account/) with [appropriate permissions](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html)
-- Python 3.10+ installed
-- [AWS CLI configured](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+- [AWS Account](https://aws.amazon.com/account/) with [appropriate permissions](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html) (the [BedrockAgentCoreFullAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/BedrockAgentCoreFullAccess.html) managed policy, plus permission to deploy CloudFormation stacks with AWS CDK)
+- Python 3.12+ installed
+- [AWS CLI configured](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html) with temporary credentials (IAM Identity Center: `aws configure sso`)
+- Node.js 20.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/) for the [AgentCore CLI](https://github.com/aws/agentcore-cli)
+- Access to Anthropic Claude Haiku 5.5 in Amazon Bedrock (the agent uses `global.anthropic.claude-haiku-5-5`)
 - Basic understanding of [AI agents](https://aws.amazon.com/what-is/ai-agents/) and [AWS services](https://aws.amazon.com/what-is-aws/)
 
 ## Step 1: Navigate to Lab Directory
@@ -42,49 +44,63 @@ cd 02-agentcore-memory
 ## Step 2: Install Dependencies
 
 ```bash
-pip install -r deployment/requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Install the AgentCore CLI. If you used the older starter toolkit, uninstall it first: both install an `agentcore` command.
+
+```bash
+pip uninstall -y bedrock-agentcore-starter-toolkit
+npm install -g @aws/agentcore@1.7.0
+agentcore --version
 ```
 
 ## Step 3: Configure the Agent
 
-Navigate to the deployment directory and configure the agent:
+Create an AgentCore project, add a runtime and copy the agent code into it:
 
 ```bash
-cd deployment
+agentcore create --name MemoryLab --skip-git
+cd MemoryLab
+agentcore add runtime --name MemoryAgent --language python
+cp ../my_agent_memory.py ../pyproject.toml app/MemoryAgent/
 ```
 
-Configure the agent with memory enabled:
+Add the memory with long-term extraction for user facts and preferences:
 
 ```bash
-agentcore configure -e my_agent_memory.py
-# Select 'yes' for memory
-# Select 'yes' for long-term memory extraction
+agentcore add memory --name LabMemory --strategies '[{"type":"SEMANTIC","name":"facts","namespaceTemplates":["/users/{actorId}/facts"]},{"type":"USER_PREFERENCE","name":"preferences","namespaceTemplates":["/users/{actorId}/preferences"]}]'
 ```
 
 ## Step 4: Deploy to Production
 
-Launch the agent to production:
+Deploy the memory and the agent:
 
 ```bash
-agentcore launch
+agentcore deploy
+agentcore status
 ```
+
+The CLI zips the code with its dependencies (direct code deploy, no Docker), creates the memory, and gives the runtime role access to that memory only.
 
 ## Step 5: Test Memory Functionality
 
-Use the `agentcore invoke` CLI command to test memory capabilities. The CLI supports `--session-id` and `--user-id` flags for testing different memory scenarios.
+Use the `agentcore invoke` CLI command to test memory capabilities. `--session-id` picks the conversation (at least 33 characters), and `actorId` in the payload picks the user whose memory the agent reads and writes.
 
 ### Test Short-term Memory (within session)
 
 Store information in a session:
 
 ```bash
-agentcore invoke --session-id session1-alice-memory-test-12345678 --user-id alice '{"prompt": "My name is Alice and I love pizza"}'
+agentcore invoke --runtime MemoryAgent --session-id session1-alice-memory-test-12345678 --payload '{"prompt": "My name is Alice and I love pizza", "actorId": "alice"}'
 ```
 
 Recall information in the same session:
 
 ```bash
-agentcore invoke --session-id session1-alice-memory-test-12345678 --user-id alice '{"prompt": "What is my name and what do I love?"}'
+agentcore invoke --runtime MemoryAgent --session-id session1-alice-memory-test-12345678 --payload '{"prompt": "What is my name and what do I love?", "actorId": "alice"}'
 ```
 
 ### Test Long-term Memory (across sessions)
@@ -92,16 +108,18 @@ agentcore invoke --session-id session1-alice-memory-test-12345678 --user-id alic
 Store preferences in session 1:
 
 ```bash
-agentcore invoke --session-id session1-alice-memory-test-12345678 --user-id alice '{"prompt": "I prefer vegetarian food and work as a teacher"}'
+agentcore invoke --runtime MemoryAgent --session-id session1-alice-memory-test-12345678 --payload '{"prompt": "I prefer vegetarian food and work as a teacher", "actorId": "alice"}'
 ```
 
-Wait a moment for long-term memory extraction, then test recall in different session:
+Wait about a minute for long-term memory extraction, then test recall in different session:
 
 ```bash
-agentcore invoke --session-id session2-alice-memory-test-87654321 --user-id alice '{"prompt": "What do you know about my food preferences and job?"}'
+agentcore invoke --runtime MemoryAgent --session-id session2-alice-memory-test-87654321 --payload '{"prompt": "What do you know about my food preferences and job?", "actorId": "alice"}'
 ```
 
-Each command uses different session IDs to simulate different conversations, while the same user ID enables cross-session memory.
+Each command uses different session IDs to simulate different conversations, while the same `actorId` enables cross-session memory.
+
+> **About `actorId`:** the caller chooses it, so anyone who can invoke this runtime can read or write any user's memory. That keeps the lab simple. In production, derive the actor from a verified identity instead, for example the `sub` claim of a [CUSTOM_JWT inbound authorizer](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-oauth.html) (`agentcore add runtime --authorizer-type CUSTOM_JWT`).
 
 >The tests use the AWS SDK to call `bedrock-agentcore:InvokeAgentRuntime`, requiring your agent ARN and appropriate permissions.
 
@@ -111,7 +129,7 @@ The agent uses [AgentCore Memory SDK](https://github.com/aws/bedrock-agentcore-s
 
 ### Automatic Memory Setup
 
-When you run `agentcore configure` and enable memory, the AgentCore CLI automatically creates the memory resource (if needed) and sets the `BEDROCK_AGENTCORE_MEMORY_ID` environment variable during `agentcore launch`. Your agent code reads this variable automatically - no manual configuration needed.
+When you run `agentcore add memory --name LabMemory` and deploy, the AgentCore CLI creates the memory resource and passes its ID to the runtime in the `MEMORY_LABMEMORY_ID` environment variable (`MEMORY_<NAME>_ID`). Your agent code reads this variable automatically - no manual configuration needed. It also accepts `BEDROCK_AGENTCORE_MEMORY_ID` if you create the memory yourself.
 
 ### Basic Memory Setup
 ```python
@@ -156,31 +174,28 @@ The `invoke` function is the main entry point for your AgentCore agent. It:
 
 - Receives user prompts and context from AgentCore Runtime
 - Extracts session and actor IDs for memory management
-- Creates or retrieves the agent instance with memory configuration
+- Creates or retrieves the agent instance with memory configuration (one per actor and session)
 - Processes the user message and returns the response
 
 ```python
 @app.entrypoint
 def invoke(payload, context):
     """AgentCore Runtime entry point with lazy-loaded agent"""
-    # Extract user prompt
-    prompt = payload.get("prompt", "Hello!")
-    
     # Get session/actor info for memory
-    actor_id = context.request_headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Custom-Actor-Id', 'user')
+    actor_id = payload.get("actorId") or "user"
     session_id = context.session_id
-    
+
     # Get agent with memory
     agent = get_or_create_agent(actor_id, session_id)
-    
+
     # Process and return response
-    result = agent(prompt)
-    return {"response": result.message}
+    result = agent(payload.get("prompt", "Hello!"))
+    return {"response": str(result).strip()}
 ```
 
 ## Step 8: Test Memory with Python Applications (Optional)
 
-For more comprehensive testing, you can use the provided test applications that demonstrate both short-term and long-term memory capabilities.
+For more comprehensive testing, you can use the provided test applications that demonstrate both short-term and long-term memory capabilities. Run them from the `02-agentcore-memory` folder with the virtual environment active.
 
 ### Test Short-term Memory
 
@@ -213,21 +228,26 @@ python test_long_memory.py
 
 This script will test:
 - Information storage in one session
-- Memory extraction and persistence
+- Memory extraction and persistence (it waits 60 seconds between sessions)
 - Cross-session memory recall
 - User-specific memory isolation
 
 **Key Points for Memory Testing:**
 - **Agent ARN**: Get this from `agentcore status` output
 - **Session IDs**: Must be 33+ characters for proper session management
-- **User IDs**: Enable user-specific memory isolation
+- **Actor IDs**: `actorId` in the payload selects whose memory is used (caller-supplied, not isolation; see the note above)
 - **Wait Time**: Allow time between sessions for long-term memory extraction
 
 ## Step 9: Clean Up
 
+From the `MemoryLab` folder:
+
 ```bash
-agentcore destroy
+agentcore remove all --yes
+agentcore deploy --yes
 ```
+
+This deletes the runtime, the memory and the IAM role the CLI created.
 
 ## Resources
 
@@ -235,7 +255,7 @@ agentcore destroy
 - [What is Amazon Bedrock AgentCore?](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)
 - [AgentCore Memory SDK](https://github.com/aws/bedrock-agentcore-sdk-python/tree/main/src/bedrock_agentcore/memory)
 - [AgentCore Memory Guide](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory.html)
-- [Programmatic Agent Invocation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-toolkit.html#invoke-programmatically)
+- [Get started with the AgentCore CLI](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-get-started-cli.html)
 
 ### Code Examples
 - [AWS Labs AgentCore Samples](https://github.com/awslabs/amazon-bedrock-agentcore-samples/)
