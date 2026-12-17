@@ -2,8 +2,7 @@ from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from strands import Agent
 from strands.models import BedrockModel
 from strands.tools.mcp.mcp_client import MCPClient
-from streamable_http_sigv4 import streamablehttp_client_with_sigv4
-import boto3
+from mcp_proxy_for_aws.client import aws_iam_streamablehttp_client
 import os
 
 app = BedrockAgentCoreApp()
@@ -24,14 +23,10 @@ def extract_region_from_url(url: str) -> str:
     raise ValueError(f"Could not extract region from URL: {url}")
 
 def create_mcp_transport(gateway_url, region):
-    session = boto3.Session()
-    credentials = session.get_credentials()
-    
-    return streamablehttp_client_with_sigv4(
-        url=gateway_url,
-        credentials=credentials,
-        service="bedrock-agentcore",
-        region=region,
+    return aws_iam_streamablehttp_client(
+        endpoint=gateway_url,
+        aws_service="bedrock-agentcore",
+        aws_region=region,
     )
 
 def get_tools(mcp_client):
@@ -50,8 +45,7 @@ def get_tools(mcp_client):
 
 # Configuration
 model = BedrockModel(
-    model_id="us.anthropic.claude-3-7-sonnet-20250219-v1:0",
-    temperature=0.7,
+    model_id="global.anthropic.claude-haiku-5-5",
 )
 
 system_prompt = """
@@ -108,7 +102,7 @@ def customer_support_agent(payload):
     print("User input:", user_input)
     
     response = agent(user_input)
-    return response.message["content"][0]["text"]
+    return str(response)
 
 if __name__ == "__main__":
     app.run()

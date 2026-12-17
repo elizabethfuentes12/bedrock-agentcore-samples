@@ -1,5 +1,18 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: "CloudFormation template for Customer Support System with DynamoDB tables, SSM parameters, and synthetic data"
+Description: "Customer Support System for Lab 03: DynamoDB tables with synthetic data, a Lambda target, and least-privilege roles for AgentCore Gateway and Runtime"
+Parameters:
+  ModelId:
+    Type: String
+    Default: anthropic.claude-haiku-5-5
+    Description: Bedrock model the agent calls through the global cross-Region inference profile (global.<ModelId>)
+  GatewayName:
+    Type: String
+    Default: customer-support-gateway
+    Description: Name that setup_gateway.py gives the AgentCore Gateway
+  ApiKeyProviderName:
+    Type: String
+    Default: NasaInsightAPIKey
+    Description: API key credential provider that setup_gateway.py creates for the NASA target
 Resources:
   AgentCoreRuntimeExecutionRole:
     Type: AWS::IAM::Role
@@ -22,13 +35,6 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: ECRImageAccess
-                Effect: Allow
-                Action:
-                  - ecr:BatchGetImage
-                  - ecr:GetDownloadUrlForLayer
-                Resource:
-                  - !Sub 'arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/*'
               - Effect: Allow
                 Action:
                   - logs:DescribeLogStreams
@@ -46,11 +52,6 @@ Resources:
                   - logs:PutLogEvents
                 Resource:
                   - !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*'
-              - Sid: ECRTokenAccess
-                Effect: Allow
-                Action:
-                  - ecr:GetAuthorizationToken
-                Resource: '*'
               - Effect: Allow
                 Action:
                   - xray:PutTraceSegments
@@ -73,20 +74,40 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default'
                   - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/customer*'
-              - Sid: BedrockModelAccess
+              - Sid: BedrockInferenceProfileAccess
                 Effect: Allow
                 Action:
                   - bedrock:InvokeModel
                   - bedrock:InvokeModelWithResponseStream
                 Resource:
-                  - 'arn:aws:bedrock:*::foundation-model/*'
-                  - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:*'
+                  - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${ModelId}'
+              - Sid: BedrockModelAccessThroughProfile
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub 'arn:aws:bedrock:*::foundation-model/${ModelId}'
+                  - !Sub 'arn:aws:bedrock:::foundation-model/${ModelId}'
+                Condition:
+                  StringEquals:
+                    'bedrock:InferenceProfileArn': !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${ModelId}'
+              # Lets Bedrock auto-subscribe to the Marketplace-served model on the first invoke
+              - Sid: MarketplaceSubscribeOnFirstCall
+                Effect: Allow
+                Action:
+                  - aws-marketplace:Subscribe
+                  - aws-marketplace:ViewSubscriptions
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    'aws:CalledViaLast': bedrock.amazonaws.com
               - Sid: InvokeGateway
                 Effect: Allow
                 Action:
                   - bedrock-agentcore:InvokeGateway
                 Resource:
-                  - '*'
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${GatewayName}-*'
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-AgentCore-Runtime-Role'
@@ -99,8 +120,7 @@ Resources:
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # Enhanced trust policy with security conditions to prevent confused deputy attacks
-          # This ensures only gateways from your account with the specified naming pattern can assume this role
+          # Only this lab's gateway in this account can assume the role (confused deputy protection)
           - Sid: GatewayAssumeRolePolicy
             Effect: Allow
             Principal:
@@ -109,31 +129,53 @@ Resources:
             Action:
               - sts:AssumeRole
             Condition:
-              # Ensure the request comes from the same AWS account
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
-              # Restrict to gateways matching the naming pattern
-              # This allows any gateway starting with "customer-support-gatewat-" in the current region
               ArnLike:
-                aws:SourceArn: !Sub "arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/*"
+                aws:SourceArn: !Sub "arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${GatewayName}-*"
       Policies:
         - PolicyName: BedrockAgentCorePolicy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # Comprehensive policy for AgentCore Gateway operations
-              # Grants permissions for gateway management, Bedrock integration, credentials, and target invocation
-              - Sid: VisualEditor0
+              - Sid: InvokeLambdaTarget
                 Effect: Allow
                 Action:
-                  - bedrock-agentcore:*              # All AgentCore operations
-                  - bedrock:*                        # All Bedrock operations
-                  - agent-credential-provider:*      # Credential provider management
-                  - iam:PassRole                     # Required to pass roles to services
-                  - secretsmanager:GetSecretValue    # Access secrets for credentials
-                  - lambda:InvokeFunction            # Invoke Lambda targets
-                  - s3:*                             # S3 access for OpenAPI specs and other resources
-                Resource: "*"
+                  - lambda:InvokeFunction
+                Resource:
+                  - !GetAtt CustomerSupportLambda.Arn
+              - Sid: ReadOpenApiSpec
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  - 'arn:aws:s3:::agentcore-gateway-*/*'
+                Condition:
+                  StringEquals:
+                    's3:ResourceAccount': !Ref AWS::AccountId
+              # Outbound API key for the NASA OpenAPI target
+              - Sid: GetWorkloadAccessToken
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetWorkloadAccessToken
+                Resource:
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default'
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${GatewayName}-*'
+              - Sid: GetResourceApiKey
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetResourceApiKey
+                Resource:
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default'
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${GatewayName}-*'
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:token-vault/default'
+                  - !Sub 'arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:token-vault/default/apikeycredentialprovider/${ApiKeyProviderName}'
+              - Sid: GetApiKeySecret
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:bedrock-agentcore-identity!default/apikey/${ApiKeyProviderName}-*'
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-Gateway-Execution-Role'
@@ -209,6 +251,8 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       Runtime: python3.12
+      Architectures:
+        - arm64
       Handler: index.lambda_handler
       Role: !GetAtt PopulateDataRole.Arn
       Timeout: 120
@@ -513,7 +557,7 @@ Resources:
                   - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: arn:aws:logs:*:*:*
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-*'
   # Custom resource to trigger Lambda function
   PopulateData:
     Type: AWS::CloudFormation::CustomResource
@@ -574,6 +618,8 @@ Resources:
     Properties:
       FunctionName: !Sub '${AWS::StackName}-customer-support'
       Runtime: python3.12
+      Architectures:
+        - arm64
       Handler: index.lambda_handler
       Role: !GetAtt CustomerSupportLambdaRole.Arn
       Timeout: 30
